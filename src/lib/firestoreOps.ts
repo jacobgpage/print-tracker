@@ -7,12 +7,13 @@ import {
   increment,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { roundCurrency } from './format';
-import type { FilamentInput, ProductInput, ProductStatus, Sale, SaleItem } from '../types';
+import type { FilamentInput, PrintRequestInput, ProductInput, ProductStatus, Sale, SaleItem } from '../types';
 
 function requireDb() {
   if (!db) {
@@ -48,14 +49,44 @@ export async function saveRestockQueueOrder(productIds: string[]): Promise<void>
   );
 }
 
+export async function saveWishlistOrder(productIds: string[]): Promise<void> {
+  const firestore = requireDb();
+  const deduped = Array.from(new Set(productIds));
+  await setDoc(
+    doc(firestore, 'settings', 'queue'),
+    { wishlistOrder: deduped },
+    { merge: true },
+  );
+}
+
+export async function saveAssemblyQueueOrder(productIds: string[]): Promise<void> {
+  const firestore = requireDb();
+  const deduped = Array.from(new Set(productIds));
+  await setDoc(
+    doc(firestore, 'settings', 'queue'),
+    { assemblyOrder: deduped },
+    { merge: true },
+  );
+}
+
+export async function savePrintQueueOrder(productIds: string[]): Promise<void> {
+  const firestore = requireDb();
+  const deduped = Array.from(new Set(productIds));
+  await setDoc(
+    doc(firestore, 'settings', 'queue'),
+    { printOrder: deduped },
+    { merge: true },
+  );
+}
+
 // ---------- Filaments ----------
 
-export async function createFilament(input: FilamentInput): Promise<void> {
+export async function createFilament(input: FilamentInput): Promise<string> {
   const firestore = requireDb();
   const brand = cleanOptionalString(input.brand);
   const reorderUrl = cleanOptionalString(input.reorderUrl);
 
-  await addDoc(collection(firestore, 'filaments'), {
+  const docRef = await addDoc(collection(firestore, 'filaments'), {
     name: input.name.trim(),
     material: input.material.trim(),
     colorHex: input.colorHex.trim() || '#6366f1',
@@ -63,6 +94,8 @@ export async function createFilament(input: FilamentInput): Promise<void> {
     ...(brand ? { brand } : {}),
     ...(reorderUrl ? { reorderUrl } : {}),
   });
+
+  return docRef.id;
 }
 
 export async function updateFilament(id: string, input: FilamentInput): Promise<void> {
@@ -102,6 +135,7 @@ export async function deleteFilament(id: string): Promise<void> {
 export async function createProduct(input: ProductInput): Promise<void> {
   const firestore = requireDb();
   const notes = cleanOptionalString(input.notes);
+  const modelUrl = cleanOptionalString(input.modelUrl);
   const hasGrams =
     typeof input.filamentGrams === 'number' &&
     Number.isFinite(input.filamentGrams) &&
@@ -111,13 +145,17 @@ export async function createProduct(input: ProductInput): Promise<void> {
     name: input.name.trim(),
     status: input.status,
     stockQty: Math.max(0, Math.round(input.stockQty)),
+    assemblyQty: Math.max(0, Math.round(input.assemblyQty ?? 0)),
+    isPrinting: Boolean(input.isPrinting),
     lowStockThreshold: Math.max(0, Math.round(input.lowStockThreshold)),
     totalSold: Math.max(0, Math.round(input.totalSold)),
     unitCost: Math.max(0, roundCurrency(input.unitCost)),
     defaultPrice: Math.max(0, roundCurrency(input.defaultPrice)),
     requiredFilamentIds: Array.from(new Set(input.requiredFilamentIds)),
     useCustomCost: Boolean(input.useCustomCost),
+    createdAt: input.createdAt ?? Date.now(),
     ...(hasGrams ? { filamentGrams: Math.round(input.filamentGrams! * 10) / 10 } : {}),
+    ...(modelUrl ? { modelUrl } : {}),
     ...(notes ? { notes } : {}),
   });
 }
@@ -125,6 +163,7 @@ export async function createProduct(input: ProductInput): Promise<void> {
 export async function updateProduct(id: string, input: ProductInput): Promise<void> {
   const firestore = requireDb();
   const notes = cleanOptionalString(input.notes);
+  const modelUrl = cleanOptionalString(input.modelUrl);
   const hasGrams =
     typeof input.filamentGrams === 'number' &&
     Number.isFinite(input.filamentGrams) &&
@@ -134,6 +173,8 @@ export async function updateProduct(id: string, input: ProductInput): Promise<vo
     name: input.name.trim(),
     status: input.status,
     stockQty: Math.max(0, Math.round(input.stockQty)),
+    assemblyQty: Math.max(0, Math.round(input.assemblyQty ?? 0)),
+    isPrinting: Boolean(input.isPrinting),
     lowStockThreshold: Math.max(0, Math.round(input.lowStockThreshold)),
     totalSold: Math.max(0, Math.round(input.totalSold)),
     unitCost: Math.max(0, roundCurrency(input.unitCost)),
@@ -141,14 +182,62 @@ export async function updateProduct(id: string, input: ProductInput): Promise<vo
     requiredFilamentIds: Array.from(new Set(input.requiredFilamentIds)),
     useCustomCost: Boolean(input.useCustomCost),
     filamentGrams: hasGrams ? Math.round(input.filamentGrams! * 10) / 10 : deleteField(),
+    modelUrl: modelUrl ?? deleteField(),
     notes: notes ?? deleteField(),
   });
 }
 
-export async function adjustProductStock(id: string, delta: number): Promise<void> {
+export async function adjustProductStock(
+  id: string,
+  delta: number,
+  options?: { clearPrinting?: boolean },
+): Promise<void> {
   const firestore = requireDb();
   await updateDoc(doc(firestore, 'products', id), {
     stockQty: increment(delta),
+    ...(options?.clearPrinting ? { isPrinting: false, status: 'active' } : {}),
+  });
+}
+
+export async function setProductPrinting(
+  id: string,
+  isPrinting: boolean,
+  promoteToActive = false,
+): Promise<void> {
+  const firestore = requireDb();
+  await updateDoc(doc(firestore, 'products', id), {
+    isPrinting,
+    ...(promoteToActive ? { status: 'active' } : {}),
+  });
+}
+
+export async function adjustAssemblyQty(
+  id: string,
+  currentAssemblyQty: number,
+  delta: number,
+  options?: { clearPrinting?: boolean },
+): Promise<void> {
+  const firestore = requireDb();
+  const nextQty = Math.max(0, Math.round(currentAssemblyQty + delta));
+  await updateDoc(doc(firestore, 'products', id), {
+    assemblyQty: nextQty,
+    ...(options?.clearPrinting ? { isPrinting: false, status: 'active' } : {}),
+  });
+}
+
+export async function completeAssembly(
+  id: string,
+  currentAssemblyQty: number,
+  qtyToAssemble: number,
+): Promise<void> {
+  const firestore = requireDb();
+  const count = Math.min(Math.max(0, Math.round(qtyToAssemble)), Math.max(0, currentAssemblyQty));
+  if (count <= 0) return;
+
+  await updateDoc(doc(firestore, 'products', id), {
+    assemblyQty: Math.max(0, currentAssemblyQty - count),
+    stockQty: increment(count),
+    status: 'active',
   });
 }
 
@@ -170,6 +259,7 @@ export interface LogSalePayload {
   items: SaleItem[];
   totalRevenue: number;
   notes?: string;
+  saleDate?: Date;
 }
 
 export async function logSale(payload: LogSalePayload): Promise<void> {
@@ -189,7 +279,7 @@ export async function logSale(payload: LogSalePayload): Promise<void> {
   // 1. Create /sales document with unitCostSnapshot on each item
   const saleRef = doc(collection(firestore, 'sales'));
   const saleData: Record<string, unknown> = {
-    timestamp: serverTimestamp(),
+    timestamp: payload.saleDate ? Timestamp.fromDate(payload.saleDate) : serverTimestamp(),
     totalRevenue,
     totalCost,
     items: payload.items.map((item) => ({
@@ -231,6 +321,82 @@ export async function logSale(payload: LogSalePayload): Promise<void> {
   await batch.commit();
 }
 
+export async function updateSale(
+  originalSale: Sale,
+  payload: LogSalePayload,
+  existingProductIds: Set<string>,
+): Promise<void> {
+  const firestore = requireDb();
+  if (payload.items.length === 0) {
+    throw new Error('A sale must include at least one item. Use Undo Sale to delete it.');
+  }
+
+  const nextTotalRevenue = Math.max(0, roundCurrency(payload.totalRevenue));
+  const nextTotalCost = roundCurrency(
+    payload.items.reduce((sum, item) => sum + item.qty * item.unitCostSnapshot, 0),
+  );
+  const nextTotalUnits = payload.items.reduce((sum, item) => sum + item.qty, 0);
+  const prevTotalUnits = originalSale.items.reduce((sum, item) => sum + item.qty, 0);
+
+  const oldQtyMap = new Map<string, number>();
+  for (const item of originalSale.items) {
+    oldQtyMap.set(item.productId, (oldQtyMap.get(item.productId) ?? 0) + item.qty);
+  }
+
+  const newQtyMap = new Map<string, number>();
+  for (const item of payload.items) {
+    newQtyMap.set(item.productId, (newQtyMap.get(item.productId) ?? 0) + item.qty);
+  }
+
+  const allProductIds = new Set([...oldQtyMap.keys(), ...newQtyMap.keys()]);
+  const batch = writeBatch(firestore);
+
+  // 1. Update /sales document
+  const notes = cleanOptionalString(payload.notes);
+  batch.update(doc(firestore, 'sales', originalSale.id), {
+    ...(payload.saleDate ? { timestamp: Timestamp.fromDate(payload.saleDate) } : {}),
+    totalRevenue: nextTotalRevenue,
+    totalCost: nextTotalCost,
+    items: payload.items.map((item) => ({
+      productId: item.productId,
+      productName: item.productName,
+      qty: item.qty,
+      unitCostSnapshot: roundCurrency(item.unitCostSnapshot),
+    })),
+    notes: notes ?? deleteField(),
+  });
+
+  // 2. Apply exact net stockQty and totalSold diffs to affected products
+  for (const productId of allProductIds) {
+    const qtyDelta = (newQtyMap.get(productId) ?? 0) - (oldQtyMap.get(productId) ?? 0);
+    if (qtyDelta !== 0 && existingProductIds.has(productId)) {
+      batch.update(doc(firestore, 'products', productId), {
+        stockQty: increment(-qtyDelta),
+        totalSold: increment(qtyDelta),
+      });
+    }
+  }
+
+  // 3. Apply exact net summary diffs
+  const revenueDelta = roundCurrency(nextTotalRevenue - originalSale.totalRevenue);
+  const costDelta = roundCurrency(nextTotalCost - originalSale.totalCost);
+  const unitsDelta = nextTotalUnits - prevTotalUnits;
+
+  if (revenueDelta !== 0 || costDelta !== 0 || unitsDelta !== 0) {
+    batch.set(
+      doc(firestore, 'stats', 'summary'),
+      {
+        totalRevenue: increment(revenueDelta),
+        totalCost: increment(costDelta),
+        totalUnitsSold: increment(unitsDelta),
+      },
+      { merge: true },
+    );
+  }
+
+  await batch.commit();
+}
+
 export async function undoSale(sale: Sale, existingProductIds: Set<string>): Promise<void> {
   const firestore = requireDb();
   const totalUnitsSold = sale.items.reduce((sum, item) => sum + item.qty, 0);
@@ -264,4 +430,25 @@ export async function undoSale(sale: Sale, existingProductIds: Set<string>): Pro
   );
 
   await batch.commit();
+}
+
+// ---------- Standardized Print Bridge (myPrintTracker -> my3DPrints) ----------
+
+export async function sendPrintRequestToFarm(input: PrintRequestInput): Promise<string> {
+  const firestore = requireDb();
+  const docRef = await addDoc(collection(firestore, 'print_requests'), {
+    productId: input.productId,
+    productName: input.productName.trim(),
+    projectId: input.projectId,
+    plateIndices: input.plateIndices.length > 0 ? input.plateIndices : [1],
+    copies: Math.max(1, Math.round(input.copies || 1)),
+    targetPrinter: input.targetPrinter || 'auto',
+    priority: input.priority === 'urgent' ? 'urgent' : 'normal',
+    status: 'pending',
+    requestedBy: 'myPrintTracker',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+  });
+  return docRef.id;
 }

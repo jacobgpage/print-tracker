@@ -12,6 +12,10 @@
     color-scheme: dark;
   }
 
+  body {
+    overflow-x: clip;
+  }
+
   button,
   [role="button"] {
     touch-action: manipulation;
@@ -21,8 +25,26 @@
   button:disabled {
     cursor: not-allowed;
   }
+
+  /* Prevent iOS Safari auto-zoom when tapping into inputs on mobile */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
 }
 
 .safe-bottom {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

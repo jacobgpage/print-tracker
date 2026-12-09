@@ -1,6 +1,6 @@
 # Setup & Deployment Guide
 
-Follow these steps to connect your private Firebase backend and deploy PrintTracker to GitHub Pages.
+Follow these steps to connect your private Firebase backend and deploy myPrintTracker to GitHub Pages.
 
 ---
 

@@ -14,7 +14,7 @@ import { LogSaleModal } from './components/LogSaleModal';
 import { ProductModal } from './components/ProductModal';
 import { FilamentModal } from './components/FilamentModal';
 import { Toast } from './components/Toast';
-import type { Filament, Product, ProductStatus, TabId, ToastMessage } from './types';
+import type { Filament, Product, ProductStatus, Sale, TabId, ToastMessage } from './types';
 
 interface AuthenticatedAppProps {
   user: User;
@@ -30,7 +30,10 @@ function AuthenticatedApp({
   onToggleTheme,
 }: AuthenticatedAppProps) {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [logSaleOpen, setLogSaleOpen] = useState(false);
+  const [saleModalState, setSaleModalState] = useState<{
+    open: boolean;
+    editingSale: Sale | null;
+  }>({ open: false, editingSale: null });
 
   const [productModalState, setProductModalState] = useState<{
     open: boolean;
@@ -62,6 +65,7 @@ function AuthenticatedApp({
     products,
     activeProducts,
     wishlistProducts,
+    hasCustomWishlistOrder,
     archivedProducts,
     filaments,
     filamentsById,
@@ -70,10 +74,22 @@ function AuthenticatedApp({
     avgSpoolCost,
     restockQueue,
     hasCustomRestockOrder,
+    printQueue,
+    hasCustomPrintOrder,
+    assemblyQueue,
+    hasCustomAssemblyOrder,
     shoppingList,
     loading,
     error,
   } = useInventory(true);
+
+  const openLogSale = () => {
+    setSaleModalState({ open: true, editingSale: null });
+  };
+
+  const openEditSale = (sale: Sale) => {
+    setSaleModalState({ open: true, editingSale: sale });
+  };
 
   const openAddProduct = (defaultStatus: ProductStatus) => {
     setProductModalState({ open: true, product: null, defaultStatus });
@@ -95,7 +111,7 @@ function AuthenticatedApp({
     <Layout
       activeTab={activeTab}
       onSelectTab={setActiveTab}
-      onOpenLogSale={() => setLogSaleOpen(true)}
+      onOpenLogSale={openLogSale}
       onSignOut={() => void onSignOut()}
       theme={theme}
       onToggleTheme={onToggleTheme}
@@ -134,10 +150,15 @@ function AuthenticatedApp({
               summary={summary}
               restockQueue={restockQueue}
               hasCustomRestockOrder={hasCustomRestockOrder}
+              printQueue={printQueue}
+              hasCustomPrintOrder={hasCustomPrintOrder}
+              assemblyQueue={assemblyQueue}
+              hasCustomAssemblyOrder={hasCustomAssemblyOrder}
               sales={sales}
               products={products}
               filamentsById={filamentsById}
-              onOpenLogSale={() => setLogSaleOpen(true)}
+              onOpenLogSale={openLogSale}
+              onEditSale={openEditSale}
               onSuccess={onSuccess}
               onError={onError}
             />
@@ -149,7 +170,7 @@ function AuthenticatedApp({
               archivedProducts={archivedProducts}
               filamentsById={filamentsById}
               avgSpoolCost={avgSpoolCost}
-              onOpenLogSale={() => setLogSaleOpen(true)}
+              onOpenLogSale={openLogSale}
               onAddProduct={() => openAddProduct('active')}
               onEditProduct={openEditProduct}
               onSuccess={onSuccess}
@@ -160,6 +181,7 @@ function AuthenticatedApp({
           {activeTab === 'wishlist' && (
             <WishlistTab
               wishlistProducts={wishlistProducts}
+              hasCustomWishlistOrder={hasCustomWishlistOrder}
               filamentsById={filamentsById}
               avgSpoolCost={avgSpoolCost}
               onAddWishlist={() => openAddProduct('wishlist')}
@@ -185,10 +207,12 @@ function AuthenticatedApp({
 
       {/* Modals */}
       <LogSaleModal
-        open={logSaleOpen}
+        open={saleModalState.open}
+        editingSale={saleModalState.editingSale}
         activeProducts={activeProducts}
+        allProducts={products}
         avgSpoolCost={avgSpoolCost}
-        onClose={() => setLogSaleOpen(false)}
+        onClose={() => setSaleModalState({ open: false, editingSale: null })}
         onSuccess={onSuccess}
         onError={onError}
       />

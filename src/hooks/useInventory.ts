@@ -28,10 +28,20 @@ const DEFAULT_SUMMARY: SummaryStats = {
 const DEFAULT_AVG_SPOOL_COST = 20;
 
 function normalizeStatus(value: unknown): ProductStatus {
-  if (value === 'active' || value === 'wishlist' || value === 'archived') {
+  if (
+    value === 'active' ||
+    value === 'wishlist' ||
+    value === 'printing' ||
+    value === 'needs_assembly' ||
+    value === 'archived'
+  ) {
     return value;
   }
   return 'active';
+}
+
+function isCatalogStatus(status: ProductStatus): boolean {
+  return status === 'active' || status === 'printing' || status === 'needs_assembly';
 }
 
 export function useInventory(enabled: boolean) {
@@ -41,6 +51,9 @@ export function useInventory(enabled: boolean) {
   const [summary, setSummary] = useState<SummaryStats>(DEFAULT_SUMMARY);
   const [avgSpoolCost, setAvgSpoolCost] = useState<number>(DEFAULT_AVG_SPOOL_COST);
   const [restockQueueOrder, setRestockQueueOrder] = useState<string[]>([]);
+  const [printQueueOrder, setPrintQueueOrder] = useState<string[]>([]);
+  const [wishlistOrder, setWishlistOrder] = useState<string[]>([]);
+  const [assemblyQueueOrder, setAssemblyQueueOrder] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +65,9 @@ export function useInventory(enabled: boolean) {
       setSummary(DEFAULT_SUMMARY);
       setAvgSpoolCost(DEFAULT_AVG_SPOOL_COST);
       setRestockQueueOrder([]);
+      setPrintQueueOrder([]);
+      setWishlistOrder([]);
+      setAssemblyQueueOrder([]);
       setLoading(false);
       setError(null);
       return;
@@ -95,11 +111,24 @@ export function useInventory(enabled: boolean) {
             typeof data.filamentGrams === 'number' && Number.isFinite(data.filamentGrams)
               ? data.filamentGrams
               : undefined;
+          const normalizedStatus = normalizeStatus(data.status);
+          const assemblyQty =
+            typeof data.assemblyQty === 'number' && Number.isFinite(data.assemblyQty)
+              ? Math.max(0, Math.round(data.assemblyQty))
+              : normalizedStatus === 'needs_assembly'
+                ? 1
+                : 0;
+          const isPrinting =
+            typeof data.isPrinting === 'boolean'
+              ? data.isPrinting
+              : normalizedStatus === 'printing';
           return {
             id: d.id,
             name: String(data.name ?? ''),
-            status: normalizeStatus(data.status),
+            status: normalizedStatus,
             stockQty: Number(data.stockQty ?? 0),
+            assemblyQty,
+            isPrinting,
             lowStockThreshold: Number(data.lowStockThreshold ?? 0),
             totalSold: Number(data.totalSold ?? 0),
             filamentGrams: parsedGrams,
@@ -109,7 +138,23 @@ export function useInventory(enabled: boolean) {
             requiredFilamentIds: Array.isArray(data.requiredFilamentIds)
               ? data.requiredFilamentIds.map(String)
               : [],
+            modelUrl:
+              typeof data.modelUrl === 'string' && data.modelUrl.trim()
+                ? data.modelUrl
+                : undefined,
+            createdAt:
+              typeof data.createdAt === 'number' && Number.isFinite(data.createdAt)
+                ? data.createdAt
+                : undefined,
             notes: typeof data.notes === 'string' && data.notes.trim() ? data.notes : undefined,
+            printFarm:
+              data.printFarm && typeof data.printFarm === 'object'
+                ? (data.printFarm as Product['printFarm'])
+                : undefined,
+            printRun:
+              data.printRun && typeof data.printRun === 'object'
+                ? (data.printRun as Product['printRun'])
+                : undefined,
           };
         });
         setProducts(list);
@@ -148,7 +193,7 @@ export function useInventory(enabled: boolean) {
     const salesQuery = query(
       collection(db, 'sales'),
       orderBy('timestamp', 'desc'),
-      limit(50),
+      limit(250),
     );
 
     const unsubSales = onSnapshot(
@@ -217,10 +262,24 @@ export function useInventory(enabled: boolean) {
       doc(db, 'settings', 'queue'),
       (snap) => {
         if (snap.exists()) {
-          const rawOrder = snap.data().order;
+          const data = snap.data();
+          const rawOrder = data.order;
+          const rawPrintOrder = data.printOrder;
+          const rawWishlistOrder = data.wishlistOrder;
+          const rawAssemblyOrder = data.assemblyOrder;
           setRestockQueueOrder(Array.isArray(rawOrder) ? rawOrder.map(String) : []);
+          setPrintQueueOrder(Array.isArray(rawPrintOrder) ? rawPrintOrder.map(String) : []);
+          setWishlistOrder(
+            Array.isArray(rawWishlistOrder) ? rawWishlistOrder.map(String) : [],
+          );
+          setAssemblyQueueOrder(
+            Array.isArray(rawAssemblyOrder) ? rawAssemblyOrder.map(String) : [],
+          );
         } else {
           setRestockQueueOrder([]);
+          setPrintQueueOrder([]);
+          setWishlistOrder([]);
+          setAssemblyQueueOrder([]);
         }
         loadedQueue = true;
         checkLoaded();
@@ -249,18 +308,33 @@ export function useInventory(enabled: boolean) {
   const activeProducts = useMemo(
     () =>
       products
-        .filter((p) => p.status === 'active')
+        .filter((p) => isCatalogStatus(p.status))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [products],
   );
 
-  const wishlistProducts = useMemo(
-    () =>
-      products
-        .filter((p) => p.status === 'wishlist')
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [products],
-  );
+  // Wishlist items ordered by manual wishlistOrder (if set); newly added items go to the end
+  const { wishlistProducts, hasCustomWishlistOrder } = useMemo(() => {
+    const orderMap = new Map<string, number>();
+    wishlistOrder.forEach((id, idx) => orderMap.set(id, idx));
+
+    const list = products
+      .filter((p) => p.status === 'wishlist')
+      .sort((a, b) => {
+        const aIdx = orderMap.get(a.id);
+        const bIdx = orderMap.get(b.id);
+        if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+        if (aIdx !== undefined) return -1;
+        if (bIdx !== undefined) return 1;
+        const aCreated = a.createdAt ?? 0;
+        const bCreated = b.createdAt ?? 0;
+        if (aCreated !== bCreated) return aCreated - bCreated;
+        return a.name.localeCompare(b.name);
+      });
+
+    const hasCustom = list.some((p) => orderMap.has(p.id));
+    return { wishlistProducts: list, hasCustomWishlistOrder: hasCustom };
+  }, [products, wishlistOrder]);
 
   const archivedProducts = useMemo(
     () =>
@@ -270,29 +344,96 @@ export function useInventory(enabled: boolean) {
     [products],
   );
 
-  // Active products at or below lowStockThreshold, ordered by manual priority (if set) then totalSold desc
+  // Priority Restock Queue: catalog products needing restock that are NOT already in Print Queue or covered by Assembly Queue
   const { restockQueue, hasCustomRestockOrder } = useMemo(() => {
     const orderMap = new Map<string, number>();
     restockQueueOrder.forEach((id, idx) => orderMap.set(id, idx));
 
-    const queue = products
-      .filter((p) => p.status === 'active' && p.stockQty <= p.lowStockThreshold)
-      .sort((a, b) => {
-        const aIdx = orderMap.get(a.id);
-        const bIdx = orderMap.get(b.id);
-        if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
-        if (aIdx !== undefined) return -1;
-        if (bIdx !== undefined) return 1;
-        if (b.totalSold !== a.totalSold) return b.totalSold - a.totalSold;
-        if (a.stockQty !== b.stockQty) return a.stockQty - b.stockQty;
-        return a.name.localeCompare(b.name);
-      });
+    const matching = products.filter(
+      (p) =>
+        isCatalogStatus(p.status) &&
+        !p.isPrinting &&
+        p.stockQty + p.assemblyQty <= p.lowStockThreshold,
+    );
+    const hasCustom = matching.some((p) => orderMap.has(p.id));
 
-    const hasCustom = queue.some((p) => orderMap.has(p.id));
+    const queue = [...matching].sort((a, b) => {
+      const aIdx = orderMap.get(a.id);
+      const bIdx = orderMap.get(b.id);
+      if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+      if (aIdx !== undefined) return -1;
+      if (bIdx !== undefined) return 1;
+      if (hasCustom) {
+        const aCreated = a.createdAt ?? 0;
+        const bCreated = b.createdAt ?? 0;
+        if (aCreated !== bCreated) return aCreated - bCreated;
+      }
+      if (b.totalSold !== a.totalSold) return b.totalSold - a.totalSold;
+      if (a.stockQty !== b.stockQty) return a.stockQty - b.stockQty;
+      return a.name.localeCompare(b.name);
+    });
+
     return { restockQueue: queue, hasCustomRestockOrder: hasCustom };
   }, [products, restockQueueOrder]);
 
-  // Deduplicated filaments with spoolCount <= 0 needed by restockQueue or wishlist
+  // Priority Print Queue: catalog products currently marked isPrinting
+  const { printQueue, hasCustomPrintOrder } = useMemo(() => {
+    const orderMap = new Map<string, number>();
+    printQueueOrder.forEach((id, idx) => orderMap.set(id, idx));
+
+    const matching = products.filter(
+      (p) => isCatalogStatus(p.status) && p.isPrinting,
+    );
+    const hasCustom = matching.some((p) => orderMap.has(p.id));
+
+    const queue = [...matching].sort((a, b) => {
+      const aIdx = orderMap.get(a.id);
+      const bIdx = orderMap.get(b.id);
+      if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+      if (aIdx !== undefined) return -1;
+      if (bIdx !== undefined) return 1;
+      if (hasCustom) {
+        const aCreated = a.createdAt ?? 0;
+        const bCreated = b.createdAt ?? 0;
+        if (aCreated !== bCreated) return aCreated - bCreated;
+      }
+      if (b.totalSold !== a.totalSold) return b.totalSold - a.totalSold;
+      return a.name.localeCompare(b.name);
+    });
+
+    return { printQueue: queue, hasCustomPrintOrder: hasCustom };
+  }, [products, printQueueOrder]);
+
+  // Catalog products with printed pieces waiting for assembly (assemblyQty > 0)
+  const { assemblyQueue, hasCustomAssemblyOrder } = useMemo(() => {
+    const orderMap = new Map<string, number>();
+    assemblyQueueOrder.forEach((id, idx) => orderMap.set(id, idx));
+
+    const matching = products.filter(
+      (p) => isCatalogStatus(p.status) && p.assemblyQty > 0,
+    );
+    const hasCustom = matching.some((p) => orderMap.has(p.id));
+
+    const queue = [...matching].sort((a, b) => {
+      const aIdx = orderMap.get(a.id);
+      const bIdx = orderMap.get(b.id);
+      if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+      if (aIdx !== undefined) return -1;
+      if (bIdx !== undefined) return 1;
+      if (hasCustom) {
+        const aCreated = a.createdAt ?? 0;
+        const bCreated = b.createdAt ?? 0;
+        if (aCreated !== bCreated) return aCreated - bCreated;
+      }
+      if (b.assemblyQty !== a.assemblyQty) return b.assemblyQty - a.assemblyQty;
+      if (b.totalSold !== a.totalSold) return b.totalSold - a.totalSold;
+      return a.name.localeCompare(b.name);
+    });
+
+    return { assemblyQueue: queue, hasCustomAssemblyOrder: hasCustom };
+  }, [products, assemblyQueueOrder]);
+
+  // Deduplicated filaments with spoolCount <= 0 needed by restockQueue, printing/assembly, or wishlist
   const shoppingList = useMemo<ShoppingListEntry[]>(() => {
     const entries = new Map<string, ShoppingListEntry>();
 
@@ -315,6 +456,11 @@ export function useInventory(enabled: boolean) {
     for (const product of restockQueue) {
       registerProduct(product, 'restock');
     }
+    for (const product of activeProducts) {
+      if (product.isPrinting || product.assemblyQty > 0) {
+        registerProduct(product, 'restock');
+      }
+    }
     for (const product of wishlistProducts) {
       registerProduct(product, 'wishlist');
     }
@@ -328,12 +474,13 @@ export function useInventory(enabled: boolean) {
       }
       return a.filament.name.localeCompare(b.filament.name);
     });
-  }, [filamentsById, restockQueue, wishlistProducts]);
+  }, [filamentsById, restockQueue, activeProducts, wishlistProducts]);
 
   return {
     products,
     activeProducts,
     wishlistProducts,
+    hasCustomWishlistOrder,
     archivedProducts,
     filaments,
     filamentsById,
@@ -342,6 +489,10 @@ export function useInventory(enabled: boolean) {
     avgSpoolCost,
     restockQueue,
     hasCustomRestockOrder,
+    printQueue,
+    hasCustomPrintOrder,
+    assemblyQueue,
+    hasCustomAssemblyOrder,
     shoppingList,
     loading,
     error,

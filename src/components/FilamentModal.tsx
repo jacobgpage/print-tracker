@@ -324,7 +324,7 @@ export function FilamentModal({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="safe-bottom flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 pt-3.5 dark:border-slate-800 dark:bg-slate-950/60 sm:py-3.5">
             <div>
               {isEditing && filament && (
                 <button

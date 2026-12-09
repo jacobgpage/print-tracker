@@ -54,14 +54,14 @@ export function Layout({
     <div className="min-h-dvh bg-slate-50 pb-24 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:pb-10">
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/90">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-              <Box className="h-5 w-5" />
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm sm:h-9 sm:w-9">
+              <Box className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
-            <div className="leading-tight">
-              <span className="block text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                PrintTracker
+            <div className="min-w-0 leading-tight">
+              <span className="block truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white sm:text-base">
+                myPrintTracker
               </span>
               {userEmail && (
                 <span className="hidden text-xs text-slate-500 dark:text-slate-400 sm:block">
@@ -106,13 +106,13 @@ export function Layout({
           </nav>
 
           {/* Header Actions */}
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onOpenLogSale}
-              className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98]"
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] sm:px-3.5 sm:text-sm"
             >
-              <ShoppingBag className="h-4 w-4" />
+              <ShoppingBag className="h-4 w-4 shrink-0" />
               <span>Log Sale</span>
             </button>
 
@@ -130,7 +130,7 @@ export function Layout({
               onClick={onSignOut}
               aria-label="Sign out"
               title="Sign out"
-              className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="flex h-10 w-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 sm:w-auto sm:px-3"
             >
               <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -140,7 +140,7 @@ export function Layout({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 py-5 sm:py-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">{children}</main>
 
       {/* Mobile Bottom Tab Bar */}
       <nav

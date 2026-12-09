@@ -1,6 +1,19 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type ProductStatus = 'active' | 'wishlist' | 'archived';
+export type ProductStatus =
+  | 'active'
+  | 'wishlist'
+  | 'printing'
+  | 'needs_assembly'
+  | 'archived';
+
+export const PRODUCT_STATUS_LABELS: Record<ProductStatus, string> = {
+  active: 'In-stock',
+  wishlist: 'Wishlisted',
+  printing: 'Printing',
+  needs_assembly: 'Needs Assembly',
+  archived: 'Archived',
+};
 
 export interface Filament {
   id: string;
@@ -14,11 +27,48 @@ export interface Filament {
 
 export type FilamentInput = Omit<Filament, 'id'>;
 
+export interface ProductPrintFarmLink {
+  projectId: string;
+  projectSha256?: string;
+  projectName?: string;
+  plateIndices?: number[];
+  requiresAssembly?: boolean;
+  defaultCopies?: number;
+  maxBatchCopies?: number;
+  spacingMm?: number;
+  preferredPrinters?: string[];
+}
+
+export interface ProductPrintRun {
+  runId: string;
+  copies: number;
+  totalPlates: number;
+  plateIndices: number[];
+  completedPlates: number[];
+  activePlates: number[];
+  failedPlates: number[];
+  status: string;
+  updatedAt?: number;
+}
+
+export interface PrintRequestInput {
+  productId: string;
+  productName: string;
+  projectId: string;
+  plateIndices: number[];
+  copies: number;
+  targetPrinter: string; // 'auto' | 'p3c' | 'x2d' | 'a1' | printerId
+  priority: 'normal' | 'urgent';
+  note?: string;
+}
+
 export interface Product {
   id: string;
   name: string;
   status: ProductStatus;
   stockQty: number;
+  assemblyQty: number;
+  isPrinting: boolean;
   lowStockThreshold: number;
   totalSold: number;
   filamentGrams?: number;
@@ -26,7 +76,11 @@ export interface Product {
   unitCost: number;
   defaultPrice: number;
   requiredFilamentIds: string[];
+  modelUrl?: string;
+  createdAt?: number;
   notes?: string;
+  printFarm?: ProductPrintFarmLink;
+  printRun?: ProductPrintRun;
 }
 
 export type ProductInput = Omit<Product, 'id'>;

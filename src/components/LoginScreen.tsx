@@ -68,7 +68,7 @@ export function LoginScreen({ onSignIn, theme, onToggleTheme }: LoginScreenProps
             <Box className="h-7 w-7" />
           </div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-            PrintTracker
+            myPrintTracker
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             Private 3D print inventory &amp; sales tracker
